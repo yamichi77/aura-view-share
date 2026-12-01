@@ -23,6 +23,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.view.Display
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
@@ -31,19 +32,22 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class CaptureService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var session: Session? = null
+    private var shutdown: Job? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -60,7 +64,7 @@ class CaptureService : Service() {
         val active = Session(CaptureSettings().fromIntent(intent))
         session = active
         try {
-            startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+            startForeground(NOTIFICATION_ID, notification(0), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
             val consent = checkNotNull(intent.getParcelableExtra(EXTRA_CONSENT, Intent::class.java))
             val manager = getSystemService(MediaProjectionManager::class.java)
             val projection = checkNotNull(manager.getMediaProjection(Activity.RESULT_OK, consent))
@@ -85,6 +89,7 @@ class CaptureService : Service() {
             )
             logDisplays("start")
             registerObservers(active)
+            active.notificationUpdates = runNotificationUpdates(active)
             active.server = runServer(active)
             active.telemetry = runTelemetry(active)
         } catch (error: Exception) {
@@ -96,13 +101,16 @@ class CaptureService : Service() {
         try {
             withContext(Dispatchers.IO) {
                 serverPort.withLock {
-                    val page = assets.open("probe.html").bufferedReader().use { it.readText() }
+                    val viewer = assets.open("viewer.html").bufferedReader().use { it.readText() }
+                    val probe = assets.open("probe.html").bufferedReader().use { it.readText() }
+                    val size = active.settings.size
+                    val event: (String) -> Unit = { ProbeLog.write(this@CaptureService, it) }
                     val server = embeddedServer(CIO, host = "0.0.0.0", port = PORT) {
                         probeRoutes(
-                            page, { active.frames.latest }, active.frames.updates,
-                            { active.stats.copy(viewers = active.metrics.viewers.get()) },
-                            active.metrics, { ProbeLog.write(this@CaptureService, it) },
+                            viewer, probe, { active.frames.latest }, active.frames.updates,
+                            { active.stats }, active.metrics, event,
                         )
+                        streamWebSockets(active.frames, size.width, size.height, active.settings.fps, active.metrics, event)
                     }
                     try {
                         server.startSuspend(wait = false)
@@ -113,7 +121,9 @@ class CaptureService : Service() {
                                 ProbeLog.write(this@CaptureService, "http listening port=$PORT")
                             }
                         }
-                        awaitCancellation()
+                        active.frames.snapshots.first { it.status == StreamState.STOPPING }
+                        // Give current viewers time to receive the stopping message before closing the port.
+                        withTimeoutOrNull(750) { active.metrics.awaitWebSocketsClosed() }
                     } finally {
                         server.stop(gracePeriodMillis = 0, timeoutMillis = 500)
                     }
@@ -123,6 +133,13 @@ class CaptureService : Service() {
             throw cancelled
         } catch (error: Exception) {
             fail(active, "HTTP", error)
+        }
+    }
+
+    private fun runNotificationUpdates(active: Session) = scope.launch {
+        val manager = getSystemService(NotificationManager::class.java)
+        active.metrics.viewers.drop(1).collect { count ->
+            if (session === active) manager.notify(NOTIFICATION_ID, notification(count))
         }
     }
 
@@ -168,7 +185,8 @@ class CaptureService : Service() {
     }
 
     private fun logNetwork(reason: String) {
-        ProbeLog.write(this, "network $reason ipv4=${ipv4Addresses().joinToString().ifEmpty { "(none)" }}")
+        val addresses = ipv4Addresses().joinToString { it.address }.ifEmpty { "(none)" }
+        ProbeLog.write(this, "network $reason ipv4=$addresses")
     }
 
     private fun logDisplays(reason: String) {
@@ -195,25 +213,33 @@ class CaptureService : Service() {
 
     private fun stopCapture(reason: String, destroying: Boolean = false) {
         val active = session
-        session = null
-        if (active != null) {
-            val lastFrame = active.frames.latest
-            active.frames.close()
-            active.server?.cancel()
-            active.telemetry?.cancel()
-            if (active.screenRegistered) unregisterReceiver(active.screen)
-            if (active.networkRegistered) {
-                getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(active.network)
-            }
-            active.display?.release()
-            active.projection?.unregisterCallback(active.callback)
-            active.projection?.stop()
-            active.encoder?.close(lastFrame)
-            ProbeLog.write(this, "capture stopped reason=$reason")
-            stopForeground(STOP_FOREGROUND_REMOVE)
+        if (active == null) {
+            if (!destroying && shutdown?.isActive != true) stopSelf()
+            return
         }
+        session = null
+        val lastFrame = active.frames.latest
+        active.frames.close()
+        active.telemetry?.cancel()
+        active.notificationUpdates?.cancel()
+        if (active.screenRegistered) unregisterReceiver(active.screen)
+        if (active.networkRegistered) {
+            getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(active.network)
+        }
+        active.display?.release()
+        active.projection?.unregisterCallback(active.callback)
+        active.projection?.stop()
+        active.encoder?.close(lastFrame)
+        ProbeLog.write(this, "capture stopped reason=$reason")
+        stopForeground(STOP_FOREGROUND_REMOVE)
         ProbeUi.idle(reason)
-        if (!destroying) stopSelf()
+        if (!destroying) {
+            shutdown?.cancel()
+            shutdown = scope.launch {
+                active.server?.join()
+                if (session == null) stopSelf()
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -222,7 +248,7 @@ class CaptureService : Service() {
         super.onDestroy()
     }
 
-    private fun notification(): Notification {
+    private fun notification(viewers: Int): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "AURA View Share", NotificationManager.IMPORTANCE_LOW),
@@ -232,7 +258,7 @@ class CaptureService : Service() {
         return Notification.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_capture)
             .setContentTitle("AURA View Share")
-            .setContentText("画面を配信しています")
+            .setContentText("画面を配信しています · 視聴 $viewers 人")
             .setOngoing(true)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "停止", stop).build())
@@ -240,7 +266,7 @@ class CaptureService : Service() {
     }
 
     private inner class Session(val settings: CaptureSettings) {
-        val frames = LatestFrame()
+        val frames = LatestFrame(getSystemService(PowerManager::class.java).isInteractive)
         val metrics = ProbeMetrics()
         @Volatile var stats = ProbeStats()
         var projection: MediaProjection? = null
@@ -248,6 +274,7 @@ class CaptureService : Service() {
         var encoder: FrameEncoder? = null
         var server: Job? = null
         var telemetry: Job? = null
+        var notificationUpdates: Job? = null
         var screenRegistered = false
         var networkRegistered = false
 
@@ -280,6 +307,11 @@ class CaptureService : Service() {
 
         val screen = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
+                if (session !== this@Session) return
+                when (intent.action) {
+                    Intent.ACTION_SCREEN_OFF -> frames.screenOff()
+                    Intent.ACTION_SCREEN_ON -> frames.screenOn(SystemClock.elapsedRealtimeNanos())
+                }
                 intent.action?.substringAfterLast('.')?.let { captureEvent(it) }
             }
         }

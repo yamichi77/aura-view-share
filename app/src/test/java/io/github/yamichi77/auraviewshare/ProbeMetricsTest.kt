@@ -21,7 +21,7 @@ class ProbeMetricsTest {
         metrics.encoded(1.0, 5.0, 2_000, 100.0)
         metrics.encoded(3.0, 7.0, 4_000, 200.0)
         metrics.sent(7_500)
-        metrics.viewers.set(2)
+        repeat(2) { metrics.viewerJoined() }
 
         val stats = metrics.sample(2.5)
         assertEquals(
@@ -33,5 +33,29 @@ class ProbeMetricsTest {
             stats,
         )
         assertEquals(ProbeStats(viewers = 2), metrics.sample(5.0))
+    }
+
+    @Test
+    fun countsBothProtocolsAndKeepsDelaySamplesPerWebSocketViewer() {
+        val metrics = ProbeMetrics()
+        metrics.viewerJoined()
+        val first = metrics.webSocketJoined("first")
+        val second = metrics.webSocketJoined("second")
+        metrics.displayed(first, 30)
+        metrics.displayed(first, 50)
+        metrics.displayed(second, 90)
+
+        val stats = metrics.sample(5.0)
+        assertEquals(3, stats.viewers)
+        assertEquals(
+            listOf(ViewerDisplayDelay(first, "first", 40.0, 50), ViewerDisplayDelay(second, "second", 90.0, 90)),
+            stats.displayDelays,
+        )
+        assertEquals(stats.displayDelays, metrics.sample(5.0).displayDelays)
+        metrics.webSocketLeft(first)
+        metrics.viewerLeft()
+        val remaining = metrics.withViewers(stats)
+        assertEquals(1, remaining.viewers)
+        assertEquals(second, remaining.displayDelays.single().viewerId)
     }
 }

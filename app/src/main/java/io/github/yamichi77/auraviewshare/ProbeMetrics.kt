@@ -1,7 +1,12 @@
 package io.github.yamichi77.auraviewshare
 
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 internal fun processCpuTicks(stat: String): Long? {
     // The comm field can contain spaces and parentheses.
@@ -20,6 +25,13 @@ internal fun cpuPercent(previous: Long?, current: Long?, ticksPerSecond: Long, s
     return (current - previous) * 100.0 / ticksPerSecond / seconds
 }
 
+internal data class ViewerDisplayDelay(
+    val viewerId: Long,
+    val pageId: String?,
+    val displayDelayMsAvg: Double?,
+    val displayDelayMsMax: Long?,
+)
+
 internal data class ProbeStats(
     val inputFps: Double = 0.0,
     val jpegFps: Double = 0.0,
@@ -35,6 +47,7 @@ internal data class ProbeStats(
     val thermalHeadroom: Double? = null,
     val batteryTempC: Double? = null,
     val viewers: Int = 0,
+    val displayDelays: List<ViewerDisplayDelay> = emptyList(),
 ) {
     fun fields(): Map<String, Number?> = linkedMapOf(
         "inputFps" to inputFps, "jpegFps" to jpegFps,
@@ -45,17 +58,41 @@ internal data class ProbeStats(
         "thermalHeadroom" to thermalHeadroom, "batteryTempC" to batteryTempC, "viewers" to viewers,
     )
 
-    fun json() = fields().entries.joinToString(",", "{", "}") { (key, value) ->
-        "\"$key\":${value ?: "null"}"
-    }
+    fun json() = buildJsonObject {
+        for ((key, value) in fields()) put(key, value)
+        put("displayDelays", JsonArray(displayDelays.map { delay ->
+            buildJsonObject {
+                put("viewerId", delay.viewerId)
+                put("pageId", delay.pageId)
+                put("displayDelayMsAvg", delay.displayDelayMsAvg)
+                put("displayDelayMsMax", delay.displayDelayMsMax)
+            }
+        }))
+    }.toString()
 
     fun logLine() = fields().entries.joinToString(" ", "stats ") { (key, value) ->
-        "$key=${if (value is Double) String.format(Locale.ROOT, "%.2f", value) else value ?: "n/a"}"
+        "$key=${format(value)}"
+    } + displayDelays.joinToString(", ", " displayDelays=[", "]") { delay ->
+        "viewerId=${delay.viewerId} displayDelayMsAvg=${format(delay.displayDelayMsAvg)} " +
+            "displayDelayMsMax=${format(delay.displayDelayMsMax)}"
     }
+
+    private fun format(value: Number?) =
+        if (value is Double) String.format(Locale.ROOT, "%.2f", value) else value ?: "n/a"
 }
 
 internal class ProbeMetrics {
-    val viewers = AtomicInteger()
+    private class DelaySamples(val pageId: String?) {
+        var count = 0L
+        var total = 0.0
+        var max: Long? = null
+    }
+
+    private val viewerCount = MutableStateFlow(0)
+    val viewers = viewerCount.asStateFlow()
+    private val webSocketCount = MutableStateFlow(0)
+    private val webSocketViewers = mutableMapOf<Long, DelaySamples>()
+    private var nextViewerId = 0L
     private var inputCount = 0L
     private var jpegCount = 0L
     private var bitmapTotal = 0.0
@@ -65,6 +102,51 @@ internal class ProbeMetrics {
     private var jpegBytes = 0L
     private var luminanceTotal = 0.0
     private var sentBytes = 0L
+
+    @Synchronized
+    fun viewerJoined() { viewerCount.value++ }
+
+    @Synchronized
+    fun viewerLeft() { viewerCount.value-- }
+
+    @Synchronized
+    fun webSocketJoined(pageId: String?): Long {
+        val id = ++nextViewerId
+        webSocketViewers[id] = DelaySamples(pageId)
+        webSocketCount.value = webSocketViewers.size
+        viewerJoined()
+        return id
+    }
+
+    @Synchronized
+    fun webSocketLeft(id: Long) {
+        if (webSocketViewers.remove(id) == null) return
+        viewerLeft()
+        webSocketCount.value = webSocketViewers.size
+    }
+
+    suspend fun awaitWebSocketsClosed() {
+        webSocketCount.first { it == 0 }
+    }
+
+    @Synchronized
+    fun displayed(id: Long, delayMillis: Long) {
+        val viewer = webSocketViewers[id] ?: return
+        if (delayMillis < 0) return
+        viewer.count++
+        viewer.total += delayMillis
+        viewer.max = maxOf(viewer.max ?: 0, delayMillis)
+    }
+
+    @Synchronized
+    fun withViewers(stats: ProbeStats) = stats.copy(
+        viewers = viewerCount.value,
+        displayDelays = webSocketViewers.map { (id, samples) ->
+            ViewerDisplayDelay(
+                id, samples.pageId, if (samples.count == 0L) null else samples.total / samples.count, samples.max,
+            )
+        },
+    )
 
     @Synchronized
     fun received() { inputCount++ }
@@ -86,7 +168,7 @@ internal class ProbeMetrics {
     @Synchronized
     fun sample(seconds: Double): ProbeStats {
         val hasJpeg = jpegCount > 0
-        val stats = ProbeStats(
+        val stats = withViewers(ProbeStats(
             inputFps = inputCount / seconds,
             jpegFps = jpegCount / seconds,
             bitmapMsAvg = (bitmapTotal / jpegCount).takeIf { hasJpeg },
@@ -96,8 +178,7 @@ internal class ProbeMetrics {
             jpegKbAvg = (jpegBytes / 1000.0 / jpegCount).takeIf { hasJpeg },
             sentKbps = sentBytes * 8.0 / 1000.0 / seconds,
             brightness = (luminanceTotal / jpegCount).takeIf { hasJpeg },
-            viewers = viewers.get(),
-        )
+        ))
         inputCount = 0
         jpegCount = 0
         bitmapTotal = 0.0

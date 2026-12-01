@@ -15,11 +15,17 @@ import java.net.NetworkInterface
 import java.net.SocketException
 import java.util.Collections
 
-internal fun ipv4Addresses(): List<String> = try {
+internal data class Ipv4Address(val interfaceName: String, val address: String)
+
+internal fun ipv4Addresses(): List<Ipv4Address> = try {
     NetworkInterface.getNetworkInterfaces().let { interfaces ->
-        Collections.list(interfaces).flatMap { Collections.list(it.inetAddresses) }
-    }.filterIsInstance<Inet4Address>().filterNot { it.isLoopbackAddress }
-        .mapNotNull { it.hostAddress }.distinct().sorted()
+        Collections.list(interfaces).flatMap { network ->
+            Collections.list(network.inetAddresses).filterIsInstance<Inet4Address>()
+                .filterNot { it.isLoopbackAddress }
+                .mapNotNull { ip -> ip.hostAddress?.let { Ipv4Address(network.name, it) } }
+        }
+    }.sortedWith(compareBy<Ipv4Address> { it.interfaceName != "wlan0" }.thenBy { it.address })
+        .distinctBy { it.address }
 } catch (_: SocketException) {
     emptyList()
 }

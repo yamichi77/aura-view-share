@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AURA View Share</title>
+<style>
+  body { margin: 0; background: #000; color: #fff; font: 13px system-ui, sans-serif; }
+  canvas, #toggle { position: fixed; inset: 0; width: 100%; height: 100%; }
+  canvas { object-fit: contain; }
+  #toggle { background: transparent; border: 0; }
+  #status, #off-message { position: fixed; pointer-events: none; }
+  #status { top: 8px; left: 8px; padding: 6px 9px; border-radius: 5px; background: #000c; }
+  #off-message {
+    display: none; top: 50%; left: 0; right: 0; transform: translateY(-50%);
+    margin: 0 16px; text-align: center; font-size: 1.2rem; text-shadow: 0 1px 4px #000;
+  }
+  .glasses-off canvas { filter: brightness(35%); }
+  .glasses-off #off-message { display: block; }
+  .hide-status #status, .hide-status #off-message { visibility: hidden; }
+</style>
+<canvas id="screen" role="img" aria-label="AURA の画面"></canvas>
+<button id="toggle" type="button" aria-label="状態の表示を切り替える"></button>
+<output id="status">接続中</output>
+<p id="off-message" aria-hidden="true">グラスが外されています</p>
+<script>
+  const canvas = document.getElementById('screen');
+  const context = canvas.getContext('2d', {alpha: false});
+  const statusOutput = document.getElementById('status');
+  const labels = {
+    connecting: '接続中',
+    streaming: '配信中',
+    glasses_off: 'グラスが外されています',
+    reconnecting: '再接続中',
+    stopping: '配信が止まりました'
+  };
+  let socket;
+  let state = 'connecting';
+  let drawn = 0;
+  let fps = 0;
+  let lastFpsSample = performance.now();
+  let delayMs = null;
+
+  document.getElementById('toggle').addEventListener('click', () => {
+    document.body.classList.toggle('hide-status');
+  });
+
+  function updateStatus() {
+    statusOutput.textContent = state === 'streaming'
+      ? `${labels[state]} · ${fps.toFixed(1)} fps · 遅れ ${delayMs == null ? '—' : Math.round(delayMs)} ms`
+      : labels[state];
+  }
+
+  function setState(next) {
+    state = next;
+    document.body.classList.toggle('glasses-off', state === 'glasses_off');
+    if (state === 'stopping') context.clearRect(0, 0, canvas.width, canvas.height);
+    updateStatus();
+  }
+
+  setInterval(() => {
+    const now = performance.now();
+    fps = drawn * 1000 / (now - lastFpsSample);
+    drawn = 0;
+    lastFpsSample = now;
+    if (state === 'streaming') updateStatus();
+  }, 1000);
+
+  async function refreshDelay(peer, pageId) {
+    if (socket !== peer || peer.readyState !== WebSocket.OPEN) return;
+    try {
+      const response = await fetch('/stats.json', {cache: 'no-store'});
+      if (!response.ok) return;
+      const stats = await response.json();
+      if (socket !== peer) return;
+      delayMs = stats.displayDelays.find(viewer => viewer.pageId === pageId)?.displayDelayMsAvg ?? null;
+      if (state === 'streaming') updateStatus();
+    } catch {
+      // The next poll retries. Status polling is independent of frame display.
+    } finally {
+      if (socket === peer) setTimeout(() => refreshDelay(peer, pageId), 1000);
+    }
+  }
+
+  async function draw(peer, packet) {
+    if (packet.byteLength <= 16) return;
+    const header = new DataView(packet);
+    const seq = Number(header.getBigInt64(0, false));
+    const url = URL.createObjectURL(new Blob([new Uint8Array(packet, 16)], {type: 'image/jpeg'}));
+    try {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      if (socket !== peer || peer.readyState !== WebSocket.OPEN || state === 'stopping') return;
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      // Leave a paint opportunity between drawing to the canvas and acknowledging it.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (socket !== peer || peer.readyState !== WebSocket.OPEN || state === 'stopping') return;
+        drawn++;
+        peer.send(JSON.stringify({type: 'ack', seq}));
+      }));
+    } catch {
+      // A failed decode cannot be acknowledged as displayed.
+      if (socket === peer) peer.close();
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  function connect() {
+    const pageId = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte =>
+      byte.toString(16).padStart(2, '0')).join('');
+    const peer = new WebSocket(`ws://${location.host}/ws?page=${pageId}`);
+    socket = peer;
+    peer.binaryType = 'arraybuffer';
+    peer.onmessage = ({data}) => {
+      if (socket !== peer) return;
+      if (typeof data !== 'string') {
+        draw(peer, data);
+        return;
+      }
+      const message = JSON.parse(data);
+      if (message.type === 'hello') {
+        if (canvas.width !== message.width) canvas.width = message.width;
+        if (canvas.height !== message.height) canvas.height = message.height;
+        refreshDelay(peer, pageId);
+      } else if (message.type === 'state') {
+        setState(message.state);
+      }
+    };
+    peer.onclose = () => {
+      if (socket !== peer) return;
+      socket = null;
+      delayMs = null;
+      drawn = 0;
+      fps = 0;
+      if (state !== 'stopping') setState('reconnecting');
+      setTimeout(connect, 1000);
+    };
+  }
+
+  connect();
+</script>
+</html>

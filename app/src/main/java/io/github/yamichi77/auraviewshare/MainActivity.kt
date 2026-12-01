@@ -26,11 +26,13 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -58,10 +60,10 @@ class MainActivity : ComponentActivity() {
         waitingForReply = false
         val consent = result.data
         val granted = result.resultCode == Activity.RESULT_OK && consent != null
-        ProbeLog.write(this, "projection permission granted=$granted cancelled=$cancelled")
+        ProbeLog.write(this, "projection permission granted=$granted resultCode=${result.resultCode} cancelled=$cancelled")
         if (cancelled) return@registerForActivityResult
         if (!granted) {
-            ProbeUi.idle("画面共有が許可されませんでした")
+            ProbeUi.idle("画面共有のダイアログが閉じました。もう一度『配信開始』を押してください")
             return@registerForActivityResult
         }
         try {
@@ -168,7 +170,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private data class ScreenSnapshot(
-        val addresses: List<String> = emptyList(),
+        val addresses: List<Ipv4Address> = emptyList(),
         val phase: ProbePhase = ProbePhase.IDLE,
         val stopReason: String? = null,
         val stats: ProbeStats = ProbeStats(),
@@ -183,7 +185,7 @@ class MainActivity : ComponentActivity() {
                 val addresses = withContext(Dispatchers.IO) { ipv4Addresses() }
                 value = ScreenSnapshot(
                     addresses, ProbeUi.phase, ProbeUi.stopReason, ProbeUi.stats,
-                    ProbeUi.metrics?.viewers?.get() ?: 0, ProbeLog.recent.value,
+                    ProbeUi.metrics?.viewers?.value ?: 0, ProbeLog.recent.value,
                 )
                 delay(1_000)
             }
@@ -191,17 +193,11 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) { ProbeLog.write(this@MainActivity, "activity UI composed") }
 
         val canStart = snapshot.phase == ProbePhase.IDLE && !waitingForReply
-        val stats = snapshot.stats
         Column(
             modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
                 .verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("AURA View Share", style = MaterialTheme.typography.headlineMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = ::start, enabled = canStart) { Text("配信開始") }
-                Button(onClick = ::stop, enabled = snapshot.phase != ProbePhase.IDLE) { Text("停止") }
-            }
             Text(
                 when (snapshot.phase) {
                     ProbePhase.IDLE -> snapshot.stopReason ?: "停止中"
@@ -211,26 +207,56 @@ class MainActivity : ComponentActivity() {
                 },
                 style = MaterialTheme.typography.titleMedium,
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = ::start, enabled = canStart) { Text("配信開始") }
+                Button(onClick = ::stop, enabled = snapshot.phase != ProbePhase.IDLE) { Text("停止") }
+            }
+            Text("スマホで開く URL")
             if (snapshot.addresses.isEmpty()) {
                 Text("IPv4 アドレスがありません")
             }
             for (address in snapshot.addresses) {
-                Text("http://$address:${CaptureService.PORT}/", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    "http://${address.address}:${CaptureService.PORT}/",
+                    style = if (address.interfaceName == "wlan0") MaterialTheme.typography.headlineMedium
+                    else MaterialTheme.typography.bodySmall,
+                )
             }
-            Choices("大きさ", CaptureSize.entries, settings.size, canStart, { it.label }) {
-                updateSettings(settings.copy(size = it))
+            Text("視聴 ${snapshot.viewers} 人", style = MaterialTheme.typography.titleMedium)
+            ExpandableSection("詳細設定") {
+                Choices("大きさ", CaptureSize.entries, settings.size, canStart, { it.label }) {
+                    updateSettings(settings.copy(size = it))
+                }
+                Text("1920×1200 はテザリングでは不安定になりやすい", style = MaterialTheme.typography.bodySmall)
+                Choices("上限 fps", CaptureSettings.fpsOptions, settings.fps, canStart, Int::toString) {
+                    updateSettings(settings.copy(fps = it))
+                }
+                Choices("JPEG 画質", CaptureSettings.qualityOptions, settings.quality, canStart, Int::toString) {
+                    updateSettings(settings.copy(quality = it))
+                }
             }
-            Choices("上限 fps", CaptureSettings.fpsOptions, settings.fps, canStart, Int::toString) {
-                updateSettings(settings.copy(fps = it))
+            ExpandableSection("診断") {
+                val stats = snapshot.stats
+                Text("入力 ${number(stats.inputFps)} fps　JPEG ${number(stats.jpegFps)} fps")
+                Text("Bitmap ${number(stats.bitmapMsAvg)} ms　JPEG ${number(stats.jpegMsAvg)} ms　${number(stats.jpegKbAvg)} KB/枚")
+                Text("送信 ${number(stats.sentKbps)} kbps　CPU ${number(stats.cpuPercent)}%　電池 ${number(stats.batteryTempC)} °C")
+                for (viewer in stats.displayDelays) {
+                    Text("視聴 #${viewer.viewerId}　遅れ 平均 ${number(viewer.displayDelayMsAvg)} ms ／ 最大 ${viewer.displayDelayMsMax ?: "—"} ms")
+                }
+                Text("直近の出来事", style = MaterialTheme.typography.titleMedium)
+                for (event in snapshot.recent) Text(event, style = MaterialTheme.typography.bodySmall)
             }
-            Choices("JPEG 画質", CaptureSettings.qualityOptions, settings.quality, canStart, Int::toString) {
-                updateSettings(settings.copy(quality = it))
+        }
+    }
+
+    @Composable
+    private fun ExpandableSection(title: String, content: @Composable () -> Unit) {
+        var expanded by rememberSaveable { mutableStateOf(false) }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextButton(onClick = { expanded = !expanded }) {
+                Text("$title ${if (expanded) "▾" else "▸"}")
             }
-            Text("視聴 ${snapshot.viewers} 人　入力 ${number(stats.inputFps)} fps　JPEG ${number(stats.jpegFps)} fps")
-            Text("Bitmap ${number(stats.bitmapMsAvg)} ms　JPEG ${number(stats.jpegMsAvg)} ms　${number(stats.jpegKbAvg)} KB/枚")
-            Text("送信 ${number(stats.sentKbps)} kbps　CPU ${number(stats.cpuPercent)}%　電池 ${number(stats.batteryTempC)} °C")
-            Text("直近の出来事", style = MaterialTheme.typography.titleMedium)
-            for (event in snapshot.recent) Text(event, style = MaterialTheme.typography.bodySmall)
+            if (expanded) content()
         }
     }
 

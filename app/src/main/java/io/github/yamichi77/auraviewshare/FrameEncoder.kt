@@ -92,7 +92,7 @@ internal class FrameEncoder(
         val jpegEnd = SystemClock.elapsedRealtimeNanos()
         val frame = JpegFrame(++sequence, System.currentTimeMillis(), bytes)
         metrics.encoded((jpegStart - bitmapStart) / 1e6, (jpegEnd - jpegStart) / 1e6, bytes.size, brightness)
-        frames.publish(frame)
+        frames.publish(frame, pending.receivedAt)
         while (true) {
             val event = events.peek() ?: break
             if (event.at > pending.receivedAt) break
