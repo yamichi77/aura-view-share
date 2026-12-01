@@ -38,3 +38,19 @@
 - `screenrecord` も MediaProjection も、display 0 を写す仮想ディスプレイを作る（どちらも secure ではない仮想ディスプレイ）。なので MediaProjection でも同じ映像が取れる見込みが高い。T1 で確かめる
 - `FLAG_SECURE` のアプリは配信でも黒くなる。映したいなら、そのアプリの側で `FLAG_SECURE` を外すか、外す設定を作る
 - 実景が入るので、体験者の周りの人や画面も配信に映る
+
+## T1 許可前の起動確認（2026-12-01）
+
+- **端末** Android XR Puck、ビルド UXP4.261012.001.O5、ワイヤレスデバッグ接続。
+- `scripts/t1-device.sh install` でデバッグ APK をインストールし、`adb shell am start` で操作画面を起動した。非装着で `mWakefulness=Asleep`、`mLastSleepReason=xr_doff` の間に、`dumpsys activity` で MainActivity の起動、logcat で Compose の画面生成を確認した。確認中のクラッシュログは空だった。
+- `start` は初回の通知権限ダイアログを起動した。許可操作は装着確認時に行う。許可前の `dumpsys media_projection` は `null` で、端末内の TCP 8080 への接続は拒否された。
+- `status` でプロセス、温度、スリープ状態を取得した。`pull` で端末のログと空の `frames/` を PC の `build/t1/` に取得した。
+
+| 項目 | 実機の確認状況 |
+| --- | --- |
+| U1 — MediaProjection で実景と合成画面が写るか | 装着・許可後に確認 |
+| U2 — 没入型アプリ、パネル、システム UI が写るか | 装着・許可後に確認 |
+| U3 — MediaProjection の映像構成と寸法 | 装着・許可後に確認 |
+| U4 — 脱着時の停止・復帰とコールバック | 装着・許可後に確認 |
+| U5 — テザリング元スマホからの接続、Safari / Chrome での再生 | テザリングで確認 |
+| JPEG の負荷 | 体験用のゲームを動かして 960×600 と 1920×1200 を 15fps・画質 70 で各 3 分計測する |
