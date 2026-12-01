@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.math.ceil
 
 internal fun processCpuTicks(stat: String): Long? {
     // The comm field can contain spaces and parentheses.
@@ -30,6 +31,8 @@ internal data class ViewerDisplayDelay(
     val pageId: String?,
     val displayDelayMsAvg: Double?,
     val displayDelayMsMax: Long?,
+    val p50Ms: Double?,
+    val p95Ms: Long?,
 )
 
 internal data class ProbeStats(
@@ -43,55 +46,89 @@ internal data class ProbeStats(
     val sentKbps: Double = 0.0,
     val brightness: Double? = null,
     val cpuPercent: Double? = null,
+    val cpuFrequencyMhz: Double? = null,
     val thermalStatus: Int? = null,
     val thermalHeadroom: Double? = null,
     val batteryTempC: Double? = null,
     val viewers: Int = 0,
+    val encoding: Boolean = false,
     val displayDelays: List<ViewerDisplayDelay> = emptyList(),
 ) {
-    fun fields(): Map<String, Number?> = linkedMapOf(
+    private fun fields(): Map<String, Number?> = linkedMapOf(
         "inputFps" to inputFps, "jpegFps" to jpegFps,
         "bitmapMsAvg" to bitmapMsAvg, "bitmapMsMax" to bitmapMsMax,
         "jpegMsAvg" to jpegMsAvg, "jpegMsMax" to jpegMsMax,
         "jpegKbAvg" to jpegKbAvg, "sentKbps" to sentKbps, "brightness" to brightness,
         "cpuPercent" to cpuPercent, "thermalStatus" to thermalStatus,
         "thermalHeadroom" to thermalHeadroom, "batteryTempC" to batteryTempC, "viewers" to viewers,
-    )
+    ).apply { cpuFrequencyMhz?.let { put("cpuFrequencyMhz", it) } }
 
     fun json() = buildJsonObject {
         for ((key, value) in fields()) put(key, value)
+        put("encoding", encoding)
         put("displayDelays", JsonArray(displayDelays.map { delay ->
             buildJsonObject {
                 put("viewerId", delay.viewerId)
                 put("pageId", delay.pageId)
                 put("displayDelayMsAvg", delay.displayDelayMsAvg)
                 put("displayDelayMsMax", delay.displayDelayMsMax)
+                put("p50Ms", delay.p50Ms)
+                put("p95Ms", delay.p95Ms)
             }
         }))
     }.toString()
 
     fun logLine() = fields().entries.joinToString(" ", "stats ") { (key, value) ->
         "$key=${format(value)}"
-    } + displayDelays.joinToString(", ", " displayDelays=[", "]") { delay ->
+    } + " encoding=$encoding" + displayDelays.joinToString(", ", " displayDelays=[", "]") { delay ->
         "viewerId=${delay.viewerId} displayDelayMsAvg=${format(delay.displayDelayMsAvg)} " +
-            "displayDelayMsMax=${format(delay.displayDelayMsMax)}"
+            "displayDelayMsMax=${format(delay.displayDelayMsMax)} " +
+            "p50Ms=${format(delay.p50Ms)} p95Ms=${format(delay.p95Ms)}"
     }
 
     private fun format(value: Number?) =
         if (value is Double) String.format(Locale.ROOT, "%.2f", value) else value ?: "n/a"
 }
 
-internal class ProbeMetrics {
+internal class ProbeMetrics(private val nowMillis: () -> Long = { System.nanoTime() / 1_000_000L }) {
+    private data class TimedDelay(val atMillis: Long, val delayMillis: Long)
+
     private class DelaySamples(val pageId: String?) {
-        var count = 0L
-        var total = 0.0
-        var max: Long? = null
+        private var count = 0L
+        private var total = 0.0
+        private var max: Long? = null
+        private val recent = ArrayDeque<TimedDelay>()
+
+        fun record(atMillis: Long, delayMillis: Long) {
+            count++
+            total += delayMillis
+            max = maxOf(max ?: 0, delayMillis)
+            expire(atMillis)
+            recent.addLast(TimedDelay(atMillis, delayMillis))
+        }
+
+        fun snapshot(id: Long, atMillis: Long): ViewerDisplayDelay {
+            expire(atMillis)
+            val sorted = recent.map { it.delayMillis }.sorted()
+            val median = if (sorted.isEmpty()) null else {
+                (sorted[(sorted.size - 1) / 2].toDouble() + sorted[sorted.size / 2]) / 2
+            }
+            val p95 = sorted.getOrNull(ceil(sorted.size * 0.95).toInt() - 1)
+            return ViewerDisplayDelay(id, pageId, if (count == 0L) null else total / count, max, median, p95)
+        }
+
+        private fun expire(atMillis: Long) {
+            while (recent.isNotEmpty() && atMillis - recent.first().atMillis >= 10_000L) {
+                recent.removeFirst()
+            }
+        }
     }
 
     private val viewerCount = MutableStateFlow(0)
     val viewers = viewerCount.asStateFlow()
     private val webSocketCount = MutableStateFlow(0)
     private val webSocketViewers = mutableMapOf<Long, DelaySamples>()
+    private var latestRequestedAt: Long? = null
     private var nextViewerId = 0L
     private var inputCount = 0L
     private var jpegCount = 0L
@@ -108,6 +145,15 @@ internal class ProbeMetrics {
 
     @Synchronized
     fun viewerLeft() { viewerCount.value-- }
+
+    @Synchronized
+    fun latestRequested() { latestRequestedAt = nowMillis() }
+
+    @Synchronized
+    fun isEncoding(): Boolean = hasDemand(nowMillis())
+
+    private fun hasDemand(now: Long): Boolean =
+        viewerCount.value > 0 || latestRequestedAt?.let { now - it in 0L until 3_000L } == true
 
     @Synchronized
     fun webSocketJoined(pageId: String?): Long {
@@ -133,20 +179,18 @@ internal class ProbeMetrics {
     fun displayed(id: Long, delayMillis: Long) {
         val viewer = webSocketViewers[id] ?: return
         if (delayMillis < 0) return
-        viewer.count++
-        viewer.total += delayMillis
-        viewer.max = maxOf(viewer.max ?: 0, delayMillis)
+        viewer.record(nowMillis(), delayMillis)
     }
 
     @Synchronized
-    fun withViewers(stats: ProbeStats) = stats.copy(
-        viewers = viewerCount.value,
-        displayDelays = webSocketViewers.map { (id, samples) ->
-            ViewerDisplayDelay(
-                id, samples.pageId, if (samples.count == 0L) null else samples.total / samples.count, samples.max,
-            )
-        },
-    )
+    fun withViewers(stats: ProbeStats): ProbeStats {
+        val now = nowMillis()
+        return stats.copy(
+            viewers = viewerCount.value,
+            encoding = hasDemand(now),
+            displayDelays = webSocketViewers.map { (id, samples) -> samples.snapshot(id, now) },
+        )
+    }
 
     @Synchronized
     fun received() { inputCount++ }

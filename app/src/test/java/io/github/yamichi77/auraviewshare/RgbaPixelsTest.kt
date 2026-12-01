@@ -19,13 +19,13 @@ class RgbaPixelsTest {
         input.position(2)
 
         val output = IntArray(4)
-        val brightness = copyRgbaToArgb(input, 2, 2, 12, 4, output)
+        copyRgbaToArgb(input, 2, 2, 12, 4, output)
 
         assertArrayEquals(
             intArrayOf(0xffff0000.toInt(), 0xff00ff00.toInt(), 0xff0000ff.toInt(), -1),
             output,
         )
-        assertEquals(76.245, brightness, 0.001)
+        assertEquals(76.245, sampleRgbaBrightness(input, 2, 2, 12, 4), 0.001)
         assertEquals(2, input.position())
     }
 
@@ -34,7 +34,8 @@ class RgbaPixelsTest {
         val input = ByteBuffer.allocate(8).putInt(0x000000ff).putInt(0xff00ff80.toInt())
         input.flip()
         val output = IntArray(2)
-        assertEquals(0.0, copyRgbaToArgb(input, 2, 1, 8, 4, output), 0.0)
+        copyRgbaToArgb(input, 2, 1, 8, 4, output)
+        assertEquals(0.0, sampleRgbaBrightness(input, 2, 1, 8, 4), 0.0)
         assertArrayEquals(intArrayOf(0xff000000.toInt(), 0x80ff00ff.toInt()), output)
     }
 
@@ -45,9 +46,19 @@ class RgbaPixelsTest {
             .putInt(0x00ff00ff).put(0).putInt(0x0000ffff)
         input.flip()
         val output = IntArray(4)
-        assertEquals(255.0, copyRgbaToArgb(input, 2, 2, 11, 5, output), 0.0)
+        copyRgbaToArgb(input, 2, 2, 11, 5, output)
+        assertEquals(255.0, sampleRgbaBrightness(input, 2, 2, 11, 5), 0.0)
         assertArrayEquals(
             intArrayOf(-1, 0xffff0000.toInt(), 0xff00ff00.toInt(), 0xff0000ff.toInt()), output,
         )
+    }
+
+    @Test
+    fun samplesAcrossPaddedRowsUsingThePixelStride() {
+        val input = ByteBuffer.allocate(1_297)
+        // The two sampled pixels are index 0 (blue) and index 257 (green).
+        input.putInt(0, 0x0000ffff)
+        input.putInt(653 + 128 * 5, 0x00ff00ff)
+        assertEquals((29.07 + 149.685) / 2, sampleRgbaBrightness(input, 129, 2, 653, 5), 0.001)
     }
 }

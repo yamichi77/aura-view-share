@@ -101,16 +101,20 @@ class CaptureService : Service() {
         try {
             withContext(Dispatchers.IO) {
                 serverPort.withLock {
+                    val encoder = checkNotNull(active.encoder)
                     val viewer = assets.open("viewer.html").bufferedReader().use { it.readText() }
                     val probe = assets.open("probe.html").bufferedReader().use { it.readText() }
                     val size = active.settings.size
                     val event: (String) -> Unit = { ProbeLog.write(this@CaptureService, it) }
                     val server = embeddedServer(CIO, host = "0.0.0.0", port = PORT) {
                         probeRoutes(
-                            viewer, probe, { active.frames.latest }, active.frames.updates,
-                            { active.stats }, active.metrics, event,
+                            viewer, probe, active.frames.updates,
+                            { active.stats }, active.metrics, encoder::requestEncode, event,
                         )
-                        streamWebSockets(active.frames, size.width, size.height, active.settings.fps, active.metrics, event)
+                        streamWebSockets(
+                            active.frames, size.width, size.height, active.settings.fps,
+                            active.metrics, encoder::requestEncode, event,
+                        )
                     }
                     try {
                         server.startSuspend(wait = false)
@@ -153,7 +157,7 @@ class CaptureService : Service() {
                     val stats = sampler.sample()
                     active.stats = stats
                     ProbeLog.write(this@CaptureService, stats.logLine(), event = false)
-                    if (++ticks % 2 == 0) {
+                    if (++ticks % 2 == 0 && stats.encoding && stats.jpegFps > 0) {
                         active.frames.latest?.let { ProbeLog.sample(this@CaptureService, it, "periodic") }
                     }
                     withContext(Dispatchers.Main.immediate) {
@@ -218,7 +222,7 @@ class CaptureService : Service() {
             return
         }
         session = null
-        val lastFrame = active.frames.latest
+        val lastFrame = active.frames.latest.takeIf { active.metrics.isEncoding() }
         active.frames.close()
         active.telemetry?.cancel()
         active.notificationUpdates?.cancel()
@@ -267,7 +271,7 @@ class CaptureService : Service() {
 
     private inner class Session(val settings: CaptureSettings) {
         val frames = LatestFrame(getSystemService(PowerManager::class.java).isInteractive)
-        val metrics = ProbeMetrics()
+        val metrics = ProbeMetrics(SystemClock::elapsedRealtime)
         @Volatile var stats = ProbeStats()
         var projection: MediaProjection? = null
         var display: VirtualDisplay? = null

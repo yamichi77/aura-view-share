@@ -9,16 +9,18 @@ import io.ktor.server.response.*
 import io.ktor.server.routing.*
 import io.ktor.utils.io.writeFully
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val BOUNDARY = "aura-view-frame"
 
 internal fun Application.probeRoutes(
     viewerPage: String,
     probePage: String,
-    latest: () -> JpegFrame?,
     frames: Flow<JpegFrame>,
     stats: () -> ProbeStats,
     metrics: ProbeMetrics,
+    requestEncode: () -> Unit,
     event: (String) -> Unit,
 ) {
     routing {
@@ -32,7 +34,9 @@ internal fun Application.probeRoutes(
         }
         get("/latest.jpg") {
             call.response.header(HttpHeaders.CacheControl, "no-store")
-            val frame = latest()
+            metrics.latestRequested()
+            requestEncode()
+            val frame = withTimeoutOrNull(1_000) { frames.firstOrNull() }
             if (frame == null) {
                 call.respondText("No frame yet", status = HttpStatusCode.ServiceUnavailable)
             } else {
@@ -49,8 +53,9 @@ internal fun Application.probeRoutes(
             call.response.header(HttpHeaders.CacheControl, "no-store")
             call.respondBytesWriter(ContentType.parse("multipart/x-mixed-replace; boundary=$BOUNDARY")) {
                 metrics.viewerJoined()
-                event("mjpeg connected address=$peer")
                 try {
+                    requestEncode()
+                    event("mjpeg connected address=$peer")
                     frames.collect { frame ->
                         val header = ("--$BOUNDARY\r\nContent-Type: image/jpeg\r\n" +
                             "Content-Length: ${frame.bytes.size}\r\n\r\n").toByteArray()

@@ -45,6 +45,10 @@ internal class LatestFrame(initiallyInteractive: Boolean = true) {
         }
     }
 
+    fun discardCachedFrame() {
+        state.update { current -> if (current.frame == null) current else current.copy(frame = null) }
+    }
+
     fun screenOff() {
         state.update { current ->
             if (current.status == StreamState.STOPPING) current

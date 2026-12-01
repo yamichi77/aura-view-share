@@ -10,7 +10,7 @@ internal fun copyRgbaToArgb(
     rowStride: Int,
     pixelStride: Int,
     destination: IntArray,
-): Double {
+) {
     val bytes = source.slice().order(ByteOrder.BIG_ENDIAN)
     val pixelCount = width * height
     if (pixelStride == 4 && rowStride % 4 == 0) {
@@ -35,13 +35,23 @@ internal fun copyRgbaToArgb(
         }
     }
 
+}
+
+internal fun sampleRgbaBrightness(
+    source: ByteBuffer,
+    width: Int,
+    height: Int,
+    rowStride: Int,
+    pixelStride: Int,
+): Double {
+    val bytes = source.slice()
     var luminance = 0L
     var samples = 0
-    for (index in 0 until pixelCount step 257) {
-        val argb = destination[index]
-        val red = (argb ushr 16) and 255
-        val green = (argb ushr 8) and 255
-        val blue = argb and 255
+    for (index in 0 until width * height step 257) {
+        val offset = index / width * rowStride + index % width * pixelStride
+        val red = bytes.get(offset).toInt() and 255
+        val green = bytes.get(offset + 1).toInt() and 255
+        val blue = bytes.get(offset + 2).toInt() and 255
         luminance += 299 * red + 587 * green + 114 * blue
         samples++
     }

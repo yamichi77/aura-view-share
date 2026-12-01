@@ -28,11 +28,11 @@ class ProbeMetricsTest {
             ProbeStats(
                 inputFps = 6.0, jpegFps = 0.8, bitmapMsAvg = 2.0, bitmapMsMax = 3.0,
                 jpegMsAvg = 6.0, jpegMsMax = 7.0, jpegKbAvg = 3.0, sentKbps = 24.0,
-                brightness = 150.0, viewers = 2,
+                brightness = 150.0, viewers = 2, encoding = true,
             ),
             stats,
         )
-        assertEquals(ProbeStats(viewers = 2), metrics.sample(5.0))
+        assertEquals(ProbeStats(viewers = 2, encoding = true), metrics.sample(5.0))
     }
 
     @Test
@@ -48,7 +48,10 @@ class ProbeMetricsTest {
         val stats = metrics.sample(5.0)
         assertEquals(3, stats.viewers)
         assertEquals(
-            listOf(ViewerDisplayDelay(first, "first", 40.0, 50), ViewerDisplayDelay(second, "second", 90.0, 90)),
+            listOf(
+                ViewerDisplayDelay(first, "first", 40.0, 50, 40.0, 50),
+                ViewerDisplayDelay(second, "second", 90.0, 90, 90.0, 90),
+            ),
             stats.displayDelays,
         )
         assertEquals(stats.displayDelays, metrics.sample(5.0).displayDelays)
@@ -57,5 +60,30 @@ class ProbeMetricsTest {
         val remaining = metrics.withViewers(stats)
         assertEquals(1, remaining.viewers)
         assertEquals(second, remaining.displayDelays.single().viewerId)
+    }
+
+    @Test
+    fun rollsPercentilesOverTenSecondsAndKeepsTheSessionAverageAndMax() {
+        var now = 0L
+        val metrics = ProbeMetrics { now }
+        val viewer = metrics.webSocketJoined("page")
+        metrics.displayed(viewer, 18_000)
+        now = 1_000
+        for (delay in 1L..19L) metrics.displayed(viewer, delay)
+        assertEquals(
+            ViewerDisplayDelay(viewer, "page", 909.5, 18_000, 10.5, 19),
+            metrics.withViewers(ProbeStats()).displayDelays.single(),
+        )
+
+        now = 10_000
+        assertEquals(
+            ViewerDisplayDelay(viewer, "page", 909.5, 18_000, 10.0, 19),
+            metrics.withViewers(ProbeStats()).displayDelays.single(),
+        )
+        now = 11_000
+        assertEquals(
+            ViewerDisplayDelay(viewer, "page", 909.5, 18_000, null, null),
+            metrics.withViewers(ProbeStats()).displayDelays.single(),
+        )
     }
 }

@@ -72,7 +72,7 @@
       if (!response.ok) return;
       const stats = await response.json();
       if (socket !== peer) return;
-      delayMs = stats.displayDelays.find(viewer => viewer.pageId === pageId)?.displayDelayMsAvg ?? null;
+      delayMs = stats.displayDelays.find(viewer => viewer.pageId === pageId)?.p50Ms ?? null;
       if (state === 'streaming') updateStatus();
     } catch {
       // The next poll retries. Status polling is independent of frame display.

@@ -6,7 +6,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkRequest
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,15 +43,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val preferences by lazy { getSharedPreferences("probe", MODE_PRIVATE) }
     private var settings by mutableStateOf(CaptureSettings())
     private var waitingForReply by mutableStateOf(false)
     private var cancelled = false
+    private var addresses by mutableStateOf(emptyList<Ipv4Address>())
+    private val connectivity by lazy { getSystemService(ConnectivityManager::class.java) }
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+            addresses = ipv4Addresses()
+        }
+
+        override fun onLost(network: Network) {
+            addresses = ipv4Addresses()
+        }
+    }
 
     private val notifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         ProbeLog.write(this, "notification permission granted=$granted")
@@ -96,6 +111,19 @@ class MainActivity : ComponentActivity() {
         outState.putBoolean("waitingForReply", waitingForReply)
         outState.putBoolean("cancelled", cancelled)
         super.onSaveInstanceState(outState)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        connectivity.registerNetworkCallback(
+            NetworkRequest.Builder().clearCapabilities().build(), networkCallback, Handler(Looper.getMainLooper()),
+        )
+        addresses = ipv4Addresses()
+    }
+
+    override fun onStop() {
+        connectivity.unregisterNetworkCallback(networkCallback)
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -170,7 +198,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private data class ScreenSnapshot(
-        val addresses: List<Ipv4Address> = emptyList(),
         val phase: ProbePhase = ProbePhase.IDLE,
         val stopReason: String? = null,
         val stats: ProbeStats = ProbeStats(),
@@ -182,9 +209,8 @@ class MainActivity : ComponentActivity() {
     private fun ProbeScreen() {
         val snapshot by produceState(ScreenSnapshot()) {
             while (true) {
-                val addresses = withContext(Dispatchers.IO) { ipv4Addresses() }
                 value = ScreenSnapshot(
-                    addresses, ProbeUi.phase, ProbeUi.stopReason, ProbeUi.stats,
+                    ProbeUi.phase, ProbeUi.stopReason, ProbeUi.stats,
                     ProbeUi.metrics?.viewers?.value ?: 0, ProbeLog.recent.value,
                 )
                 delay(1_000)
@@ -212,10 +238,10 @@ class MainActivity : ComponentActivity() {
                 Button(onClick = ::stop, enabled = snapshot.phase != ProbePhase.IDLE) { Text("停止") }
             }
             Text("スマホで開く URL")
-            if (snapshot.addresses.isEmpty()) {
+            if (addresses.isEmpty()) {
                 Text("IPv4 アドレスがありません")
             }
-            for (address in snapshot.addresses) {
+            for (address in addresses) {
                 Text(
                     "http://${address.address}:${CaptureService.PORT}/",
                     style = if (address.interfaceName == "wlan0") MaterialTheme.typography.headlineMedium

@@ -27,6 +27,7 @@ internal fun Application.streamWebSockets(
     height: Int,
     fps: Int,
     metrics: ProbeMetrics,
+    requestEncode: () -> Unit,
     event: (String) -> Unit,
 ) {
     install(WebSockets) {
@@ -42,6 +43,7 @@ internal fun Application.streamWebSockets(
             val pageId = call.request.queryParameters["page"]?.takeIf(pageIdPattern::matches)
             val viewerId = metrics.webSocketJoined(pageId)
             try {
+                requestEncode()
                 event("websocket connected address=$address viewerId=$viewerId")
                 send(Frame.Text(hello))
                 streamFrames(frames, metrics, viewerId)

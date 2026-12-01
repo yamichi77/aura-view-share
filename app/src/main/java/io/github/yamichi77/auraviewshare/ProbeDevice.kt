@@ -33,6 +33,10 @@ internal fun ipv4Addresses(): List<Ipv4Address> = try {
 internal class DeviceSampler(private val context: Context, private val metrics: ProbeMetrics) {
     private val ticksPerSecond = Os.sysconf(OsConstants._SC_CLK_TCK)
     private val power = context.getSystemService(PowerManager::class.java)
+    private val cpuFrequencies = File("/sys/devices/system/cpu")
+        .listFiles { file -> file.name.matches(Regex("cpu[0-9]+")) }
+        .orEmpty()
+        .map { File(it, "cpufreq/scaling_cur_freq") }
     private var lastAt = SystemClock.elapsedRealtimeNanos()
     private var lastCpu = readCpu()
 
@@ -45,6 +49,8 @@ internal class DeviceSampler(private val context: Context, private val metrics: 
             ?.takeUnless { it == Int.MIN_VALUE }?.div(10.0)
         val stats = metrics.sample(seconds).copy(
             cpuPercent = cpuPercent(lastCpu, currentCpu, ticksPerSecond, seconds),
+            cpuFrequencyMhz = cpuFrequencies.mapNotNull(::readFrequencyKhz)
+                .takeIf { it.isNotEmpty() }?.average()?.div(1_000),
             thermalStatus = power.currentThermalStatus,
             thermalHeadroom = power.getThermalHeadroom(10).toDouble().takeIf { it.isFinite() },
             batteryTempC = temperature,
@@ -56,6 +62,12 @@ internal class DeviceSampler(private val context: Context, private val metrics: 
 
     private fun readCpu(): Long? = try {
         processCpuTicks(File("/proc/self/stat").readText())
+    } catch (_: IOException) {
+        null
+    }
+
+    private fun readFrequencyKhz(file: File): Long? = try {
+        file.readText().trim().toLongOrNull()?.takeIf { it > 0 }
     } catch (_: IOException) {
         null
     }

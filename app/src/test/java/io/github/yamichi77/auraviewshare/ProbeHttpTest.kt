@@ -37,8 +37,13 @@ class ProbeHttpTest {
         val frames = LatestFrame()
         val viewer = File("src/main/assets/viewer.html").readText()
         val probe = File("src/main/assets/probe.html").readText()
+        val metrics = ProbeMetrics()
+        var requests = 0
         application {
-            probeRoutes(viewer, probe, { frames.latest }, frames.updates, { ProbeStats() }, ProbeMetrics(), {})
+            probeRoutes(viewer, probe, frames.updates, { ProbeStats() }, metrics, {
+                assertTrue(metrics.isEncoding())
+                if (++requests == 2) frames.publish(frame, 0)
+            }, {})
         }
         val root = client.get("/")
         assertEquals(HttpStatusCode.OK, root.status)
@@ -50,7 +55,6 @@ class ProbeHttpTest {
         assertEquals(probe, probeResponse.bodyAsText())
 
         assertEquals(HttpStatusCode.ServiceUnavailable, client.get("/latest.jpg").status)
-        frames.publish(frame, 0)
         val latest = client.get("/latest.jpg")
         assertEquals(HttpStatusCode.OK, latest.status)
         assertEquals("image/jpeg", latest.headers[HttpHeaders.ContentType])
@@ -63,6 +67,7 @@ class ProbeHttpTest {
         assertTrue(stats.bodyAsText().contains("\"inputFps\":0.0"))
         assertTrue(stats.bodyAsText().contains("\"thermalHeadroom\":null"))
         assertTrue(stats.bodyAsText().contains("\"viewers\":0"))
+        assertTrue(stats.bodyAsText().contains("\"encoding\":true"))
     }
 
     @Test
@@ -70,7 +75,9 @@ class ProbeHttpTest {
         val metrics = ProbeMetrics()
         val events = mutableListOf<String>()
         application {
-            probeRoutes("", "", { frame }, flowOf(frame), { ProbeStats() }, metrics, events::add)
+            probeRoutes("", "", flowOf(frame), { ProbeStats() }, metrics, {
+                assertTrue(metrics.isEncoding())
+            }, events::add)
         }
         val response = client.get("/stream.mjpg")
         assertEquals(HttpStatusCode.OK, response.status)
@@ -90,11 +97,13 @@ class ProbeHttpTest {
         val metrics = ProbeMetrics()
         val pageId = "a".repeat(32)
         application {
-            probeRoutes("", "", { frames.latest }, frames.updates, { ProbeStats() }, metrics, {})
-            streamWebSockets(frames, 960, 600, 15, metrics, {})
+            probeRoutes("", "", frames.updates, { ProbeStats() }, metrics, {}, {})
+            streamWebSockets(frames, 960, 600, 15, metrics, {
+                assertTrue(metrics.isEncoding())
+                frames.publish(frame.copy(createdAtMillis = System.currentTimeMillis()), 100)
+            }, {})
         }
         val viewer = createClient { install(WebSockets) }
-        frames.publish(frame.copy(createdAtMillis = System.currentTimeMillis()), 100)
 
         withTimeout(5_000) {
             viewer.webSocket("/ws?page=$pageId") {
@@ -120,6 +129,8 @@ class ProbeHttpTest {
                 assertEquals(pageId, delay.getValue("pageId").jsonPrimitive.content)
                 assertTrue(delay.getValue("displayDelayMsAvg").jsonPrimitive.content.toDouble() >= 0)
                 assertTrue(delay.getValue("displayDelayMsMax").jsonPrimitive.content.toLong() >= 0)
+                assertTrue(delay.getValue("p50Ms").jsonPrimitive.content.toDouble() >= 0)
+                assertTrue(delay.getValue("p95Ms").jsonPrimitive.content.toLong() >= 0)
 
                 frames.screenOn(400)
                 frames.publish(frame.copy(sequence = 4), 400)
