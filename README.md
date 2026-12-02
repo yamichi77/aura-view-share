@@ -49,3 +49,7 @@ XREAL AURA を誰かに体験してもらっている間、体験者がグラス
 - 署名鍵などは `local.properties` などの `.gitignore` 済みのファイルに置く
 - コミット前に [betterleaks](https://github.com/betterleaks/betterleaks) が pre-commit フックで差分を検査する。初回だけ `pre-commit install` を実行する。push と pull request では、GitHub Actions が全履歴を検査する
 - 取った画像・動画・ログには、AURA のカメラで撮った実景（部屋、人、PC の画面）が入る。`build/` の下に置き、コミットしない
+
+## ライセンス
+
+[MIT License](LICENSE)
