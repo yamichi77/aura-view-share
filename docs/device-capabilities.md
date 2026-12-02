@@ -69,6 +69,10 @@
 
 - 外すと `SCREEN_OFF`、コマが止まる（入力 0fps）。**`onStop` は来ず、配信もサーバーも続く**
 - 付け直すと `SCREEN_ON`、約 4 秒後に `onCapturedContentResize 1920x1200` と `visible=true` が来て、許可し直さずに 15fps で再開した（10 秒外した場合）
+- 2026-12-02 追加: 開発者向けオプションの「スリープモードにしない」（`stay_on_while_plugged_in=15`）をオンにして充電器につなぐと、外しても眠らない。logcat は `XR Doff detected` のあとに `Ignoring Doff event due to StayOn flag is set`。外している間、logcat には `XrServiceHelperService: PowerManager still interactive.` が 1 秒ごとに出る
+- この設定で配信しながら 22 秒外して付け直した: **配信は止まらず**、外している間もカメラの映像（グラスの前にある物）がそのまま流れた（入力 36fps、JPEG 47〜60KB）。付け直したあとも続き、ロック画面も出なかった。`SCREEN_OFF` が来ないので、ページに「グラスが外されています」は出ない
+- `adb shell screencap -d <display 0>` は、この日は装着中もステータスバー以外が黒だった（T0 では写った）。同じときの MediaProjection の配信には実景が写っていたので、screencap の黒は配信が黒いことを意味しない。前面のアクティビティは装着中も外したあとも `SysUiVisibilityBarrier`（`home-space-vis-barrier`）で、これも黒の理由ではなかった
+- 2026-12-02 追加: 装着センサーへの注入は使えなかった。この AURA は `user` ビルド（`ro.debuggable=0`、`release-keys`）で、`dumpsys sensorservice hal_bypass_replay_data_injection android` は `INVALID_OPERATION` で断られ（Mode は NORMAL のまま）、`cmd XrServiceHelperService offbody false` は `Error: Enable Data Injection mode first.` だった。頭の追跡に使うグラスの IMU（`main accelerometer/gyroscope data`）は、SensorService を通らない HAL の直接チャネルで読まれている
 
 ### 許可ダイアログ
 
@@ -130,3 +134,32 @@
 - Android XR Puck（UXP4.261012.001.O5）に、ワイヤレス adb で T3 のデバッグ APK を上書きインストールした。非装着状態で MainActivity のコールド起動と Compose の画面生成が確認でき、起動後のクラッシュログは空だった。記録は `build/t3/smoke-20261202-003937/`。
 - MediaProjection が停止している間は、`ws-viewer.mjs` と `t3-soak.sh 1 stream` が配信開始を案内して終了コード 1 で止まった。
 - 装着と画面共有の許可が必要な色、CPU、72Hz、温度の比較は未確認。
+
+## T4 最終受け入れ（2026-12-02 夜）
+
+- 条件: 自宅の Wi-Fi、ワイヤレスデバッグ。AURA は AC 充電中で、開発者向けオプションの「スリープモードにしない」はオン。960×600・15fps・画質 70。配信は 23:13 に始めて 23:52 まで約 39 分、一度も止まらなかった
+- 記録: `build/t4/`（色の確認、外して付け直したときのコマ）、`build/t3/soak-20261202-232121-stream/`（30 分の通し）、`build/t1/20261202-235330-Mjts5J/`（配信アプリのログ）。どれもコミットしない
+
+### 色・見る人がいないとき・つないだ直後（T3 の変更）
+
+- 色は正しい。青い水筒の領域の平均が R=30・G=52・B=119（`build/t4/color/08.jpg`）
+- 見る人 0 人の間は `encoding=false`、`jpegFps=0`、配信アプリの CPU 7〜8%（T2 では見る人がいなくても 28〜35%）。入力は 36fps のまま届いている
+- 見る人 0 人から PC でつなぐと、つないでから最初のコマまで 26〜61ms（3 回）。iPhone でもページを開いてすぐ映った（ユーザー確認）
+
+### 30 分の通し（`t3-soak.sh 30 stream`、グラスは外して机に置いた状態）
+
+| 項目 | 結果 |
+| --- | --- |
+| 体験用のゲーム | 72.00fps、フレーム間隔の中央値 13.89ms、20.8ms 超 0 回（統計 1788 件） |
+| コンポジター | 平均 72.00fps・最小 72.00fps、欠落 0、GPU 時間 1.52ms |
+| 端末全体 | CPU 32%、GPU 32% |
+| 配信アプリ | CPU 26.6%（1 コア = 100%）、Bitmap 0.87ms、JPEG 6.74ms、14.6fps、7.2Mbps。統計 61/61 件取れた（落ちていない） |
+| PC で見た遅れ | p50 の中央値 8ms、p95 の中央値 21ms |
+| 温度 | 状態は +270 秒で 0 → 1（LIGHT）、最後まで 1。`frame_temp_ntc0` は 59〜60.3℃ で頭打ち |
+
+- グラスを外していても、「スリープモードにしない」がオンなら体験用のゲームもコンポジターも 72Hz で動き続けた。ただし頭が動かないので、装着して使うときより描画は軽い可能性がある
+- 72Hz を割らなかったので、baseline（配信なし）の比較はしていない
+
+### 通知の「停止」
+
+- ユーザーが AURA の通知の「停止」を押すと、23:52:51 に `capture stopped reason=操作による停止`、VirtualDisplay が外れ、FGS も終わった。サーバーは閉じた（PC からの接続は拒否）。iPhone のページも止まった（ユーザー確認）
