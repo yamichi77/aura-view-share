@@ -12,7 +12,7 @@ XREAL AURA を誰かに体験してもらっている間、体験者がグラス
 2. AURA で **AURA View Share** を開き、「配信開始」を押す。画面共有のダイアログで「開始」を押す
    - ダイアログが勝手に閉じることがある。そのときはもう一度「配信開始」を押す
 3. 操作画面に出る URL をスマホのブラウザで開く
-   - iPhone のテザリングでは、AURA は `172.20.10.x` をもらうことが多かった（`http://172.20.10.x:8080/`）。ブックマークしておくと早い
+   - iPhone のテザリングでは、URL は `http://172.20.10.x:8080/` の形になる。つなぎ直しても同じ番号になることが多かったので、ブックマークしておくと早い
    - 画面をタップすると、左上の状態の表示を隠したり出したりできる
 4. AURA を体験者に渡す。外している間の見え方は、開発者向けオプションの「スリープモードにしない」で変わる
    - オン（おすすめ。充電中だけ効くので、AURA を電源につないでおく）: 外しても AURA は眠らず、配信も止まらない。外している間はカメラの前にある物が映る。付け直してもロック画面は出ない
@@ -43,3 +43,9 @@ XREAL AURA を誰かに体験してもらっている間、体験者がグラス
 - 実機（ワイヤレスデバッグ）: `bash scripts/t1-device.sh install|start|stop|status|pull`
 - 通しの計測: `bash scripts/t3-soak.sh <分> stream|baseline`（PC が `scripts/ws-viewer.mjs` で見る人の代わりになる）
 - 配信のパス: `/`（見る側のページ）、`/ws`（WebSocket）、`/stream.mjpg`、`/latest.jpg`、`/stats.json`、`/probe`（T1 の確認ページ）
+
+## 秘密情報と個人情報
+
+- 署名鍵などは `local.properties` などの `.gitignore` 済みのファイルに置く
+- コミット前に [betterleaks](https://github.com/betterleaks/betterleaks) が pre-commit フックで差分を検査する。初回だけ `pre-commit install` を実行する。push と pull request では、GitHub Actions が全履歴を検査する
+- 取った画像・動画・ログには、AURA のカメラで撮った実景（部屋、人、PC の画面）が入る。`build/` の下に置き、コミットしない

@@ -7,6 +7,15 @@ build/
 *.iml
 .idea/
 .kotlin/
+.vscode/
+.fleet/
+
+# ビルド成果物・ログ・録画・メモリダンプ（実機のログや録画には実景が入ることがある）
+*.apk
+*.aab
+*.hprof
+*.log
+*.mp4
 
 # 秘密情報（API キー・署名鍵）: 絶対にコミットしない
 local.properties
@@ -18,6 +27,8 @@ google-services.json
 .env
 .env.*
 
+# betterleaks のレポート出力
+betterleaks-report*
 
 # Claude Code の個人設定
 .claude/settings.local.json
