@@ -17,12 +17,14 @@ internal object ProbeUi {
     var stopReason: String? = null
     var stats: ProbeStats = ProbeStats()
     var metrics: ProbeMetrics? = null
+    var streamStartedAtMs: Long? = null
 
     fun idle(reason: String? = null) {
         phase = ProbePhase.IDLE
         stopReason = reason
         stats = ProbeStats()
         metrics = null
+        streamStartedAtMs = null
     }
 }
 

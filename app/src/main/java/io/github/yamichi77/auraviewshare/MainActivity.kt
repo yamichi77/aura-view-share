@@ -13,36 +13,18 @@ import android.net.NetworkRequest
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
-import java.util.Locale
+import io.github.yamichi77.auraviewshare.ui.OperatorScreen
+import io.github.yamichi77.auraviewshare.ui.OperatorSnapshot
+import io.github.yamichi77.auraviewshare.ui.theme.AuraViewShareTheme
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
@@ -100,8 +82,33 @@ class MainActivity : ComponentActivity() {
         ProbeLog.write(this, "activity created")
         ProbeLog.prepareFrames(this)
         setContent {
-            MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize()) { ProbeScreen() }
+            val snapshot by produceState(OperatorSnapshot()) {
+                while (true) {
+                    value = OperatorSnapshot(
+                        phase = ProbeUi.phase,
+                        stopReason = ProbeUi.stopReason,
+                        stats = ProbeUi.stats,
+                        viewers = ProbeUi.metrics?.viewers?.value ?: 0,
+                        recent = ProbeLog.recent.value,
+                        elapsedSeconds = ProbeUi.streamStartedAtMs?.let {
+                            (SystemClock.elapsedRealtime() - it) / 1_000
+                        },
+                    )
+                    delay(1_000)
+                }
+            }
+            LaunchedEffect(Unit) { ProbeLog.write(this@MainActivity, "activity UI composed") }
+
+            AuraViewShareTheme {
+                OperatorScreen(
+                    snapshot = snapshot,
+                    settings = settings,
+                    addresses = addresses,
+                    canStart = snapshot.phase == ProbePhase.IDLE && !waitingForReply,
+                    onStart = ::start,
+                    onStop = ::stop,
+                    onSettingsChange = ::updateSettings,
+                )
             }
         }
         if (savedInstanceState == null) handleIntent(intent)
@@ -196,118 +203,4 @@ class MainActivity : ComponentActivity() {
             ProbePhase.IDLE -> Unit
         }
     }
-
-    private data class ScreenSnapshot(
-        val phase: ProbePhase = ProbePhase.IDLE,
-        val stopReason: String? = null,
-        val stats: ProbeStats = ProbeStats(),
-        val viewers: Int = 0,
-        val recent: List<String> = emptyList(),
-    )
-
-    @Composable
-    private fun ProbeScreen() {
-        val snapshot by produceState(ScreenSnapshot()) {
-            while (true) {
-                value = ScreenSnapshot(
-                    ProbeUi.phase, ProbeUi.stopReason, ProbeUi.stats,
-                    ProbeUi.metrics?.viewers?.value ?: 0, ProbeLog.recent.value,
-                )
-                delay(1_000)
-            }
-        }
-        LaunchedEffect(Unit) { ProbeLog.write(this@MainActivity, "activity UI composed") }
-
-        val canStart = snapshot.phase == ProbePhase.IDLE && !waitingForReply
-        Column(
-            modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
-                .verticalScroll(rememberScrollState()).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                when (snapshot.phase) {
-                    ProbePhase.IDLE -> snapshot.stopReason ?: "停止中"
-                    ProbePhase.PERMISSION -> "許可待ち"
-                    ProbePhase.STARTING -> "配信準備中"
-                    ProbePhase.STREAMING -> "配信中"
-                },
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = ::start, enabled = canStart) { Text("配信開始") }
-                Button(onClick = ::stop, enabled = snapshot.phase != ProbePhase.IDLE) { Text("停止") }
-            }
-            Text("スマホで開く URL")
-            if (addresses.isEmpty()) {
-                Text("IPv4 アドレスがありません")
-            }
-            for (address in addresses) {
-                Text(
-                    "http://${address.address}:${CaptureService.PORT}/",
-                    style = if (address.interfaceName == "wlan0") MaterialTheme.typography.headlineMedium
-                    else MaterialTheme.typography.bodySmall,
-                )
-            }
-            Text("視聴 ${snapshot.viewers} 人", style = MaterialTheme.typography.titleMedium)
-            ExpandableSection("詳細設定") {
-                Choices("大きさ", CaptureSize.entries, settings.size, canStart, { it.label }) {
-                    updateSettings(settings.copy(size = it))
-                }
-                Text("1920×1200 はテザリングでは不安定になりやすい", style = MaterialTheme.typography.bodySmall)
-                Choices("上限 fps", CaptureSettings.fpsOptions, settings.fps, canStart, Int::toString) {
-                    updateSettings(settings.copy(fps = it))
-                }
-                Choices("JPEG 画質", CaptureSettings.qualityOptions, settings.quality, canStart, Int::toString) {
-                    updateSettings(settings.copy(quality = it))
-                }
-            }
-            ExpandableSection("診断") {
-                val stats = snapshot.stats
-                Text("入力 ${number(stats.inputFps)} fps　JPEG ${number(stats.jpegFps)} fps")
-                Text("Bitmap ${number(stats.bitmapMsAvg)} ms　JPEG ${number(stats.jpegMsAvg)} ms　${number(stats.jpegKbAvg)} KB/枚")
-                Text("送信 ${number(stats.sentKbps)} kbps　CPU ${number(stats.cpuPercent)}%　電池 ${number(stats.batteryTempC)} °C")
-                for (viewer in stats.displayDelays) {
-                    Text("視聴 #${viewer.viewerId}　遅れ 平均 ${number(viewer.displayDelayMsAvg)} ms ／ 最大 ${viewer.displayDelayMsMax ?: "—"} ms")
-                }
-                Text("直近の出来事", style = MaterialTheme.typography.titleMedium)
-                for (event in snapshot.recent) Text(event, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-    }
-
-    @Composable
-    private fun ExpandableSection(title: String, content: @Composable () -> Unit) {
-        var expanded by rememberSaveable { mutableStateOf(false) }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            TextButton(onClick = { expanded = !expanded }) {
-                Text("$title ${if (expanded) "▾" else "▸"}")
-            }
-            if (expanded) content()
-        }
-    }
-
-    @Composable
-    private fun <T> Choices(
-        title: String,
-        values: List<T>,
-        selected: T,
-        enabled: Boolean,
-        label: (T) -> String,
-        select: (T) -> Unit,
-    ) {
-        Column {
-            Text(title)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (value in values) {
-                    FilterChip(
-                        selected = value == selected, onClick = { select(value) },
-                        label = { Text(label(value)) }, enabled = enabled,
-                    )
-                }
-            }
-        }
-    }
-
-    private fun number(value: Double?): String =
-        value?.let { String.format(Locale.ROOT, "%.1f", it) } ?: "—"
 }

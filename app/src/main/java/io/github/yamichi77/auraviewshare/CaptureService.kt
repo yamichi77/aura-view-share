@@ -121,6 +121,7 @@ class CaptureService : Service() {
                         server.engine.resolvedConnectors()
                         withContext(Dispatchers.Main.immediate) {
                             if (session === active) {
+                                ProbeUi.streamStartedAtMs = SystemClock.elapsedRealtime()
                                 ProbeUi.phase = ProbePhase.STREAMING
                                 ProbeLog.write(this@CaptureService, "http listening port=$PORT")
                             }

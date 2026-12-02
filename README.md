@@ -39,6 +39,7 @@ XREAL AURA を誰かに体験してもらっている間、体験者がグラス
   ./gradlew assembleDebug testDebugUnitTest
   ```
 
+- 操作画面の見た目の確認: `./gradlew testDebugUnitTest -PrecordOperatorSnapshots` で、ダーク・ライトと状態ごとの PNG が `app/build/outputs/roborazzi/` にできる
 - 実機（ワイヤレスデバッグ）: `bash scripts/t1-device.sh install|start|stop|status|pull`
 - 通しの計測: `bash scripts/t3-soak.sh <分> stream|baseline`（PC が `scripts/ws-viewer.mjs` で見る人の代わりになる）
 - 配信のパス: `/`（見る側のページ）、`/ws`（WebSocket）、`/stream.mjpg`、`/latest.jpg`、`/stats.json`、`/probe`（T1 の確認ページ）

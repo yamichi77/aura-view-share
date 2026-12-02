@@ -163,3 +163,16 @@
 ### 通知の「停止」
 
 - ユーザーが AURA の通知の「停止」を押すと、23:52:51 に `capture stopped reason=操作による停止`、VirtualDisplay が外れ、FGS も終わった。サーバーは閉じた（PC からの接続は拒否）。iPhone のページも止まった（ユーザー確認）
+
+## T5 操作画面の起動確認（2026-12-03）
+
+- ワイヤレス adb で Android XR Puck にデバッグ APK を上書きインストールした。`am start -W` は `Status: ok`、`LaunchState: COLD`。logcat に MainActivity の表示と Compose の生成が記録され、確認期間のクラッシュバッファは空だった。
+- `size`、`fps`、`quality` の extras で検証値（1280×800・10fps・画質 50）が反映された。`scripts/t1-device.sh start 960x600 15 70` でアプリ設定が元の値に戻り、MediaProjection の許可要求が出た。`scripts/t1-device.sh stop` で許可待ちを取り消し、最後の `dumpsys media_projection` は `null` だった。
+- `cmd uimode night` は前後とも `Night mode: yes`。装着時の操作画面と起動時の見た目は目視未確認。ログは `build/t5/smoke-20261203-000745/`。
+
+## T5c 操作画面の起動確認（2026-12-03）
+
+- Android XR Puck にワイヤレス adb でデバッグ APK を上書きインストールした。`am start -W` は `Status: ok`、`LaunchState: COLD`。Compose の画面生成と起動 3 秒後のプロセスを確認し、確認期間のクラッシュログは空だった。
+- `cmd uimode night` の読み取り結果は作業前後とも `Night mode: yes`。起動確認のログは `build/t5c/smoke-20261203-002129/`。
+- ユーザーがグラスを付けて操作画面を見て、「良さそう」とのことだった（2026-12-03）
+- `screenrecord` で撮ると、パネルは灰色の半透明の板に合成され、配色や文字は読めない。操作画面の見た目は `./gradlew testDebugUnitTest -PrecordOperatorSnapshots` で PC 上に PNG（`app/build/outputs/roborazzi/`）を描き出して確かめる

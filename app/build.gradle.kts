@@ -5,6 +5,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val recordOperatorSnapshots = providers.gradleProperty("recordOperatorSnapshots").isPresent
+val operatorSnapshotDir = layout.buildDirectory.dir("outputs/roborazzi")
+
 android {
     namespace = "io.github.yamichi77.auraviewshare"
     compileSdk = 36
@@ -26,8 +29,20 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    testOptions.unitTests.isIncludeAndroidResources = true
+
     packaging {
         resources.excludes += "/META-INF/INDEX.LIST"
+    }
+}
+
+tasks.withType<Test>().configureEach {
+    if (recordOperatorSnapshots) {
+        filter.includeTestsMatching("*.OperatorScreenSnapshotsTest")
+        outputs.dir(operatorSnapshotDir)
+        systemProperty("operatorSnapshotDir", operatorSnapshotDir.get().asFile.absolutePath)
+    } else {
+        filter.excludeTestsMatching("*.OperatorScreenSnapshotsTest")
     }
 }
 
@@ -52,4 +67,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.ktor.server.test.host)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test)
+    testImplementation(libs.robolectric)
 }
