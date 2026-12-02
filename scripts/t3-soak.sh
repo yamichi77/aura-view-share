@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # AURA を装着して実行する。stream では先に画面共有を許可しておく。
+# 体験用のゲーム（Godot の OpenXR。files/logs/session-*.jsonl に統計を書く）のパッケージ名を GAME_PACKAGE で渡す。
 set -euo pipefail
 export MSYS_NO_PATHCONV=1
 

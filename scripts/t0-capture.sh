@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # T0: 装着中に screenrecord / screencap が AURA の画面（XR の合成後）を写すかを確かめる。
-# 使い方: bash scripts/t0-capture.sh
+# 使い方: GAME_PACKAGE=<体験用のゲームのパッケージ> SECURE_APP_ACTIVITY=<パッケージ/.Activity> bash scripts/t0-capture.sh
+#   GAME_PACKAGE: Godot の OpenXR で作った没入型のゲーム。SECURE_APP_ACTIVITY: FLAG_SECURE を付けた 2D アプリ
 # 出力: build/t0/<日時>/（PNG、MP4、切り出したコマ、log.txt）
 set -u
 export MSYS_NO_PATHCONV=1
+: "${GAME_PACKAGE:?体験用のゲームのパッケージ名を GAME_PACKAGE に入れてください}"
+: "${SECURE_APP_ACTIVITY:?FLAG_SECURE を付けた 2D アプリのアクティビティ（パッケージ/.Activity）を SECURE_APP_ACTIVITY に入れてください}"
 
 ADB="${ADB:-$LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe}"
 OUT="build/t0/$(date +%Y%m%d-%H%M%S)"

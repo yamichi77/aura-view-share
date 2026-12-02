@@ -4,12 +4,16 @@
 #                                            それぞれで PC から /latest.jpg と /stats.json を取る
 #   bash scripts/t1-check.sh watch <秒>       /stats.json と画面の状態を 1 秒ごとに記録する（脱着の確認用）
 #   bash scripts/t1-check.sh load <名前> <秒> 体験用のゲームを起動したまま、5 秒ごとに統計とプロセスの CPU を記録する
+#   scenes と load は、体験用のゲーム（Godot の OpenXR）のパッケージ名を環境変数 GAME_PACKAGE で渡す
 # 出力: build/t1/check-<日時>/
 set -u
 export MSYS_NO_PATHCONV=1
 ADB="${ADB:-$LOCALAPPDATA/Android/Sdk/platform-tools/adb.exe}"
 PKG=io.github.yamichi77.auraviewshare
 GAME="${GAME_PACKAGE:-}"  # 体験用のゲームのパッケージ名（scenes と load で使う）
+case "${1:-}" in
+  scenes|load) [ -n "$GAME" ] || { echo "GAME_PACKAGE に体験用のゲームのパッケージ名を入れてください" >&2; exit 2; } ;;
+esac
 a() { "$ADB" "$@"; }
 
 ip=$(a shell ip -4 addr show wlan0 | tr -d '\r' | awk '/inet /{sub(/\/.*/, "", $2); print $2; exit}')

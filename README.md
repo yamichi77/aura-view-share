@@ -41,7 +41,8 @@ XREAL AURA を誰かに体験してもらっている間、体験者がグラス
 
 - 操作画面の見た目の確認: `./gradlew testDebugUnitTest -PrecordOperatorSnapshots` で、ダーク・ライトと状態ごとの PNG が `app/build/outputs/roborazzi/` にできる
 - 実機（ワイヤレスデバッグ）: `bash scripts/t1-device.sh install|start|stop|status|pull`
-- 通しの計測: `bash scripts/t3-soak.sh <分> stream|baseline`（PC が `scripts/ws-viewer.mjs` で見る人の代わりになる）
+- 通しの計測: `GAME_PACKAGE=<体験用のゲームのパッケージ> bash scripts/t3-soak.sh <分> stream|baseline`（体験用のゲームを動かしながら測る。PC が `scripts/ws-viewer.mjs` で見る人の代わりになる）
+  - 体験用のゲームは、Godot の OpenXR で作った没入型のゲーム。`run-as` で `files/logs/session-*.jsonl` の統計を読むので、デバッグ版を入れておく
 - 配信のパス: `/`（見る側のページ）、`/ws`（WebSocket）、`/stream.mjpg`、`/latest.jpg`、`/stats.json`、`/probe`（T1 の確認ページ）
 
 ## 秘密情報と個人情報
